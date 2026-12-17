@@ -49,7 +49,6 @@ function pickTierQuestions(tierQuestions, usedIdSet, count) {
     };
   }
 
-  // Take all unseen first, then fill remainder from previously seen questions in this tier
   const seen = shuffleArray(tierQuestions.filter((q) => usedIdSet.has(q.id)));
   const needed = count - unseen.length;
   const picked = shuffleArray([...unseen, ...seen.slice(0, needed)]);
@@ -61,14 +60,14 @@ function pickTierQuestions(tierQuestions, usedIdSet, count) {
 }
 
 /**
- * Builds a progressive 30-question placement test:
+ * Builds a progressive 30-question placement test asynchronously:
  * - 10 questions from Tier 1 (A1-A2)
  * - 10 questions from Tier 2 (B1-B2)
  * - 10 questions from Tier 3 (B2-C1/IELTS)
  * Each tier's order is shuffled and each question's 4 options are shuffled.
  */
-export function buildProgressiveQuiz() {
-  const allQuestions = storage.getAllQuestions();
+export async function buildProgressiveQuiz() {
+  const allQuestions = await storage.getAllQuestions();
   const usedIds = storage.getUsedQuestionIds();
   const usedIdSet = new Set(usedIds);
 
@@ -80,7 +79,6 @@ export function buildProgressiveQuiz() {
   const t2 = pickTierQuestions(tier2Pool, usedIdSet, QUESTIONS_PER_TIER);
   const t3 = pickTierQuestions(tier3Pool, usedIdSet, QUESTIONS_PER_TIER);
 
-  // If any tier had to wrap around, prune that tier's old IDs so future attempts stay fresh
   let updatedUsedIds = [...usedIds];
   if (t1.resetTierIds) {
     const t1Ids = new Set(tier1Pool.map((q) => q.id));
@@ -97,9 +95,5 @@ export function buildProgressiveQuiz() {
 
   storage.replaceUsedQuestionIds(updatedUsedIds);
 
-  const progressiveList = [...t1.picked, ...t2.picked, ...t3.picked].map(
-    shuffleQuestionOptions
-  );
-
-  return progressiveList;
+  return [...t1.picked, ...t2.picked, ...t3.picked].map(shuffleQuestionOptions);
 }

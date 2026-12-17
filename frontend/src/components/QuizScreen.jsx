@@ -8,6 +8,8 @@ import {
   BookOpen,
   CheckCircle2,
   AlertCircle,
+  Loader2,
+  RefreshCw,
 } from 'lucide-react';
 import { storage } from '../services/storage.js';
 import { hapticSelection, hapticImpact, hapticNotification } from '../services/telegram.js';
@@ -33,6 +35,8 @@ export default function QuizScreen({
   initialAnswers = {},
   initialIndex = 0,
   initialRemainingSeconds,
+  isSubmitting = false,
+  submitError = '',
   onFinish,
 }) {
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
@@ -56,13 +60,18 @@ export default function QuizScreen({
   const progressPercent = Math.round(((currentIndex + 1) / totalQuestions) * 100);
 
   const submitQuiz = useCallback(
-    (timedOut = false) => {
-      if (hasSubmittedRef.current) return;
+    async (timedOut = false) => {
+      if (hasSubmittedRef.current || isSubmitting) return;
       hasSubmittedRef.current = true;
       hapticNotification(timedOut ? 'warning' : 'success');
-      onFinish(answersRef.current, timedOut);
+      try {
+        await onFinish(answersRef.current, timedOut);
+      } catch {
+        // Allow retry if async persistence failed
+        hasSubmittedRef.current = false;
+      }
     },
-    [onFinish]
+    [onFinish, isSubmitting]
   );
 
   // Countdown timer
@@ -86,7 +95,7 @@ export default function QuizScreen({
     return () => clearInterval(interval);
   }, [submitQuiz]);
 
-  // Auto-save active session on answer, navigation, or every 5 seconds & unload
+  // Auto-save active session to localStorage on answer, navigation, every 5s, and unload
   useEffect(() => {
     storage.saveActiveSession({
       studentInfo,
@@ -129,12 +138,12 @@ export default function QuizScreen({
     };
   }, [studentInfo, questions]);
 
-  // Collapse reading passage cleanly when moving between questions
   useEffect(() => {
     setIsPassageOpen(false);
   }, [currentIndex]);
 
   const handleSelectOption = (optionIdx) => {
+    if (isSubmitting) return;
     hapticSelection();
     setAnswers((prev) => ({
       ...prev,
@@ -143,6 +152,7 @@ export default function QuizScreen({
   };
 
   const handleNext = () => {
+    if (isSubmitting) return;
     if (currentIndex < totalQuestions - 1) {
       hapticImpact('light');
       setCurrentIndex((prev) => prev + 1);
@@ -152,6 +162,7 @@ export default function QuizScreen({
   };
 
   const handlePrev = () => {
+    if (isSubmitting) return;
     if (currentIndex > 0) {
       hapticImpact('light');
       setCurrentIndex((prev) => prev - 1);
@@ -159,11 +170,12 @@ export default function QuizScreen({
   };
 
   const handleAttemptFinish = () => {
-    if (answeredCount < totalQuestions) {
+    if (isSubmitting) return;
+    if (answeredCount < totalQuestions && remainingSeconds > 0) {
       hapticImpact('medium');
       setShowConfirmModal(true);
     } else {
-      submitQuiz(false);
+      submitQuiz(remainingSeconds <= 0);
     }
   };
 
@@ -212,6 +224,25 @@ export default function QuizScreen({
       {/* Main Question Body */}
       <main className="flex-1 px-4 py-5">
         <div className="max-w-md mx-auto space-y-4">
+          {/* Submission Error Banner with Retry */}
+          {submitError && (
+            <div className="bg-red-50 border border-red-200 rounded-2xl p-4 space-y-2.5">
+              <div className="flex items-start gap-2 text-xs text-red-800">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{submitError}</span>
+              </div>
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => submitQuiz(remainingSeconds <= 0)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-600 text-white text-xs font-semibold hover:bg-red-700 disabled:opacity-50"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Qayta yuborish
+              </button>
+            </div>
+          )}
+
           {/* Collapsible Reading Passage Accordion */}
           {currentQuestion.passage && (
             <div className="bg-tg-sectionBg rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
@@ -258,8 +289,9 @@ export default function QuizScreen({
                   <button
                     key={idx}
                     type="button"
+                    disabled={isSubmitting}
                     onClick={() => handleSelectOption(idx)}
-                    className={`w-full text-left p-3.5 rounded-xl border transition-all flex items-start gap-3 active:scale-[0.99] ${
+                    className={`w-full text-left p-3.5 rounded-xl border transition-all flex items-start gap-3 active:scale-[0.99] disabled:opacity-60 ${
                       isSelected
                         ? 'border-blue-600 bg-blue-50/90 ring-1 ring-blue-600/30 shadow-sm'
                         : 'border-slate-200/80 bg-tg-secondary/60 hover:bg-tg-secondary'
@@ -293,8 +325,9 @@ export default function QuizScreen({
             {answeredCount > 0 && currentIndex < totalQuestions - 1 && (
               <button
                 type="button"
+                disabled={isSubmitting}
                 onClick={handleAttemptFinish}
-                className="text-tg-link font-medium hover:underline"
+                className="text-tg-link font-medium hover:underline disabled:opacity-50"
               >
                 Muddatidan oldin yakunlash
               </button>
@@ -309,7 +342,7 @@ export default function QuizScreen({
           <button
             type="button"
             onClick={handlePrev}
-            disabled={currentIndex === 0}
+            disabled={currentIndex === 0 || isSubmitting}
             className="px-4 py-3 rounded-xl border border-slate-200 bg-tg-secondary text-tg-text text-sm font-semibold inline-flex items-center gap-1 disabled:opacity-40 active:scale-[0.98] transition"
           >
             <ChevronLeft className="w-4 h-4" />
@@ -319,8 +352,9 @@ export default function QuizScreen({
           {currentIndex < totalQuestions - 1 ? (
             <button
               type="button"
+              disabled={isSubmitting}
               onClick={handleNext}
-              className="flex-1 py-3 px-5 rounded-xl bg-tg-button text-tg-buttonText text-sm font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm hover:opacity-95 active:scale-[0.99] transition"
+              className="flex-1 py-3 px-5 rounded-xl bg-tg-button text-tg-buttonText text-sm font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm hover:opacity-95 active:scale-[0.99] disabled:opacity-60 transition"
             >
               <span>Keyingi</span>
               <ChevronRight className="w-4 h-4" />
@@ -328,18 +362,40 @@ export default function QuizScreen({
           ) : (
             <button
               type="button"
+              disabled={isSubmitting}
               onClick={handleAttemptFinish}
-              className="flex-1 py-3 px-5 rounded-xl bg-emerald-600 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm hover:bg-emerald-700 active:scale-[0.99] transition"
+              className="flex-1 py-3 px-5 rounded-xl bg-emerald-600 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm hover:bg-emerald-700 active:scale-[0.99] disabled:opacity-60 transition"
             >
-              <CheckCircle2 className="w-4 h-4" />
-              <span>Testni yakunlash</span>
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Saqlanmoqda...</span>
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Testni yakunlash</span>
+                </>
+              )}
             </button>
           )}
         </div>
       </footer>
 
+      {/* Submitting Overlay */}
+      {isSubmitting && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-tg-sectionBg rounded-2xl px-6 py-5 shadow-xl flex items-center gap-3">
+            <Loader2 className="w-5 h-5 text-blue-600 animate-spin" />
+            <span className="text-sm font-semibold text-tg-text">
+              Natija hisoblanmoqda va saqlanmoqda...
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Confirm Incomplete Finish Modal */}
-      {showConfirmModal && (
+      {showConfirmModal && !isSubmitting && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
           <div className="bg-tg-sectionBg w-full max-w-sm rounded-2xl p-5 shadow-xl space-y-4">
             <div className="flex items-start gap-3">

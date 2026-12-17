@@ -10,6 +10,9 @@ import {
   Sparkles,
   RotateCcw,
   Lock,
+  Loader2,
+  AlertCircle,
+  RefreshCw,
 } from 'lucide-react';
 import { formatUzPhone, isValidUzPhone } from '../utils/scoring.js';
 import {
@@ -23,15 +26,19 @@ import {
 export default function ResultScreen({
   resultRecord,
   courses,
+  coursesLoading = false,
+  coursesError = '',
+  onRetryCourses,
   onBookCourse,
   onRetakeTest,
 }) {
   const [phone, setPhone] = useState(resultRecord.phone || '+998 ');
-  const [phoneError, setPhoneError] = useState('');
+  const [formError, setFormError] = useState('');
   const [selectedCourseId, setSelectedCourseId] = useState(
     resultRecord.selectedCourseId || ''
   );
   const [showAllCourses, setShowAllCourses] = useState(false);
+  const [isBooking, setIsBooking] = useState(false);
   const [isSubmitted, setIsSubmitted] = useState(Boolean(resultRecord.bookedAt));
 
   const recommendedCourses = useMemo(
@@ -54,32 +61,46 @@ export default function ResultScreen({
   const handlePhoneChange = (e) => {
     const formatted = formatUzPhone(e.target.value);
     setPhone(formatted);
-    if (phoneError) setPhoneError('');
+    if (formError) setFormError('');
   };
 
-  const handleBookingSubmit = (e) => {
+  const handleBookingSubmit = async (e) => {
     e.preventDefault();
+    if (isBooking) return;
+
     if (!isValidUzPhone(phone)) {
-      setPhoneError('Iltimos, telefon raqamini to‘liq kiriting: +998 XX XXX XX XX');
+      setFormError('Iltimos, telefon raqamini to‘liq kiriting: +998 XX XXX XX XX');
       hapticImpact('medium');
       return;
     }
     if (!selectedCourse) {
-      setPhoneError('Iltimos, ro‘yxatdan mos guruhni tanlang.');
+      setFormError('Iltimos, ro‘yxatdan mos guruhni tanlang.');
       hapticImpact('medium');
       return;
     }
 
-    hapticNotification('success');
-    onBookCourse(resultRecord.id, {
-      phone: phone.trim(),
-      selectedCourseId: selectedCourse.id,
-      selectedCourseName: selectedCourse.courseName,
-      selectedTeacher: selectedCourse.teacherName,
-      selectedSchedule: `${selectedCourse.days} • ${selectedCourse.time}`,
-      bookedAt: new Date().toISOString(),
-    });
-    setIsSubmitted(true);
+    setIsBooking(true);
+    setFormError('');
+
+    try {
+      await onBookCourse(resultRecord.id, {
+        phone: phone.trim(),
+        selectedCourseId: selectedCourse.id,
+        selectedCourseName: selectedCourse.courseName,
+        selectedTeacher: selectedCourse.teacherName,
+        selectedSchedule: `${selectedCourse.days} • ${selectedCourse.time}`,
+        bookedAt: new Date().toISOString(),
+      });
+      hapticNotification('success');
+      setIsSubmitted(true);
+    } catch (err) {
+      hapticNotification('error');
+      setFormError(
+        err?.message || 'Arizani yuborishda xatolik yuz berdi. Qayta urinib ko‘ring.'
+      );
+    } finally {
+      setIsBooking(false);
+    }
   };
 
   const categoryRows = [
@@ -251,10 +272,11 @@ export default function ResultScreen({
                   id="uzPhone"
                   type="tel"
                   inputMode="numeric"
+                  disabled={isBooking}
                   value={phone}
                   onChange={handlePhoneChange}
                   placeholder="+998 90 123 45 67"
-                  className="w-full pl-10 pr-4 py-3 rounded-xl bg-tg-secondary text-tg-text text-sm font-medium border border-slate-200/80 focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500"
+                  className="w-full pl-10 pr-4 py-3 rounded-xl bg-tg-secondary text-tg-text text-sm font-medium border border-slate-200/80 focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500 disabled:opacity-60"
                 />
               </div>
             </div>
@@ -281,7 +303,27 @@ export default function ResultScreen({
                 )}
               </div>
 
-              {displayedCourses.length === 0 ? (
+              {coursesLoading ? (
+                <div className="flex items-center justify-center gap-2 py-6 text-xs text-tg-hint bg-tg-secondary rounded-xl">
+                  <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                  <span>Guruhlar yuklanmoqda...</span>
+                </div>
+              ) : coursesError ? (
+                <div className="bg-red-50 border border-red-200 rounded-xl p-3.5 space-y-2">
+                  <div className="flex items-start gap-2 text-xs text-red-700">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{coursesError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onRetryCourses}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700 underline"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Qayta yuklash
+                  </button>
+                </div>
+              ) : displayedCourses.length === 0 ? (
                 <p className="text-xs text-tg-hint bg-tg-secondary rounded-xl p-3">
                   Hozircha guruhlar mavjud emas. Admin panel orqali guruh qo‘shing.
                 </p>
@@ -296,11 +338,11 @@ export default function ResultScreen({
                       <button
                         key={course.id}
                         type="button"
-                        disabled={isFull}
+                        disabled={isFull || isBooking}
                         onClick={() => {
                           hapticSelection();
                           setSelectedCourseId(course.id);
-                          if (phoneError) setPhoneError('');
+                          if (formError) setFormError('');
                         }}
                         className={`w-full text-left p-4 rounded-xl border transition space-y-2 ${
                           isFull
@@ -363,24 +405,36 @@ export default function ResultScreen({
               )}
             </div>
 
-            {phoneError && (
-              <p className="text-xs text-red-600 font-medium">{phoneError}</p>
+            {formError && (
+              <div className="flex items-start gap-2 rounded-xl bg-red-50 border border-red-200 p-3 text-xs text-red-700">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{formError}</span>
+              </div>
             )}
 
             <button
               type="submit"
-              className="w-full py-3.5 px-5 rounded-xl bg-tg-button text-tg-buttonText font-semibold text-sm shadow-sm hover:opacity-95 active:scale-[0.99] transition"
+              disabled={isBooking || coursesLoading}
+              className="w-full py-3.5 px-5 rounded-xl bg-tg-button text-tg-buttonText font-semibold text-sm flex items-center justify-center gap-2 shadow-sm hover:opacity-95 active:scale-[0.99] disabled:opacity-60 transition"
             >
-              Kursga yozilish
+              {isBooking ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Yuborilmoqda...</span>
+                </>
+              ) : (
+                <span>Kursga yozilish</span>
+              )}
             </button>
 
             <button
               type="button"
+              disabled={isBooking}
               onClick={() => {
                 hapticSelection();
                 onRetakeTest();
               }}
-              className="w-full py-2.5 text-xs font-medium text-tg-hint hover:text-tg-text transition"
+              className="w-full py-2.5 text-xs font-medium text-tg-hint hover:text-tg-text disabled:opacity-50 transition"
             >
               Testni qaytadan topshirish
             </button>
